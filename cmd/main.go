@@ -40,6 +40,13 @@ func main() {
 	// 2. INITIALIZE SECURITY & TELEMETRY MODULES
 	// -------------------------------------------------------------------------
 	monitor := loadmonitor.NewProcLoadMonitor()
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		for range ticker.C {
+			monitor.SetCurrentLoad()
+		}
+	}()
+
 	cache := threatcache.New(monitor, 5, 5*time.Second)
 
 	// Point our gateway to the internal port spun up above

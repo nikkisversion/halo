@@ -3,29 +3,43 @@ package loadmonitor
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"sync"
 )
 
 // LoadProvider abstracts system telemetry extraction.
 type LoadProvider interface {
-	CurrentLoad() (float64, error)
+	GetCurrentLoad() float64
+	SetCurrentLoad()
 }
 
 type ProcLoadMonitor struct {
-	procPath string
+	procPath    string
+	currentLoad float64
+	mu          sync.RWMutex
 }
 
 func NewProcLoadMonitor() *ProcLoadMonitor {
 	return &ProcLoadMonitor{
-		procPath: "/proc/loadavg",
+		procPath:    "/proc/loadavg",
+		currentLoad: 0.0,
+		mu:          sync.RWMutex{},
 	}
 }
 
-func (p *ProcLoadMonitor) CurrentLoad() (float64, error) {
+func (p *ProcLoadMonitor) GetCurrentLoad() float64 {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.currentLoad
+}
+
+func (p *ProcLoadMonitor) SetCurrentLoad() {
 
 	file, err := os.Open(p.procPath)
 	if err != nil {
-		return 0, fmt.Errorf("Failed to open %s: %w", p.procPath, err)
+		fmt.Printf("[ERROR] Failed to open %s: %v\n", p.procPath, err)
+		return
 	}
 
 	defer file.Close()
@@ -34,11 +48,27 @@ func (p *ProcLoadMonitor) CurrentLoad() (float64, error) {
 	// /proc/loadavg output is in the format: "0.15 0.08 0.05 1/150 12345\n"
 	var buf [32]byte
 	n, err := file.Read(buf[:])
-	if err != nil && n == 0 {
-		return 0, fmt.Errorf("Failed to read %s: %w", p.procPath, err)
+
+	if err != nil && err != io.EOF {
+		fmt.Printf("[ERROR] Read failure on %s: %v\n", p.procPath, err)
+		return
 	}
 
-	return parseRawLoad(buf[:n])
+	// 2. Safely stop if the kernel returned absolutely no data
+	if n == 0 {
+		fmt.Printf("[WARN] /proc/loadavg returned an empty stream\n")
+		return
+	}
+
+	load, err := parseRawLoad(buf[:n])
+	if err != nil {
+		fmt.Printf("[ERROR] Failed to retrieve current load: %v\n", err)
+		return
+	}
+
+	p.mu.Lock()
+	p.currentLoad = load
+	p.mu.Unlock()
 
 }
 

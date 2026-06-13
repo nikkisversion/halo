@@ -1,7 +1,6 @@
 package threatcache
 
 import (
-	"log"
 	"sync"
 	"time"
 
@@ -12,6 +11,10 @@ import (
 type ThreatEvaluator interface {
 	Allow(ip string) bool
 	LogRequest(ip string)
+}
+
+type LoadProvider interface {
+	GetCurrentLoad() float64
 }
 
 // IPRequestTracker: stores request metrics for a specific IP
@@ -26,7 +29,7 @@ type AdaptiveThreatCache struct {
 	history     map[string]*IPRequestTracker
 	maxRequest  int
 	windowSize  time.Duration
-	loadMonitor loadmonitor.LoadProvider
+	loadMonitor LoadProvider
 }
 
 func New(monitor loadmonitor.LoadProvider, maxRequests int, window time.Duration) *AdaptiveThreatCache {
@@ -49,17 +52,12 @@ func (c *AdaptiveThreatCache) Allow(ip string) bool {
 
 	tracker, exists := c.history[ip]
 
-	load, err := c.loadMonitor.CurrentLoad()
+	load := c.loadMonitor.GetCurrentLoad()
 	effectiveMax := c.maxRequest
 
-	if err != nil || load >= 1.5 {
-
-		// If err is not nil, then this is a
-		// fail-Safe Protection: If we cannot read telemetry, protect the system
-		// by proactively stepping down traffic capacity to avoid an unmonitored crash.
-		// Else, if load >= 1.5, we will enforce a standard Adaptive Degradation
+	if load >= 1.5 {
+		// enforce a standard adaptive degradation
 		effectiveMax = effectiveMax / 2
-		log.Printf("[WARN] Telemetry extraction failed: %v. Adaptive safety mitigation engaged.\n", err)
 	}
 
 	// CAse 1: first time seeing this IP Address
